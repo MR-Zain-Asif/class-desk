@@ -1,72 +1,64 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { WifiOff, X } from "lucide-react";
-import { Toaster, toast } from "sonner";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  CheckSquare,
+  FileText,
+  HelpCircle,
+  MessageSquare,
+  Settings,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { Toaster } from "sonner";
 import { CommandPalette } from "@/components/CommandPalette";
+import { OnboardingModal } from "@/components/OnboardingModal";
 import { Sidebar } from "@/components/Sidebar";
 import { TopBar } from "@/components/TopBar";
-import {
-  THREAD_STORAGE_KEY,
-  createThreadId,
-  loadSettings,
-  loadSidebarCollapsed,
-  loadThreads,
-  resetThreadId,
-  saveSettings,
-  saveSidebarCollapsed,
-} from "@/lib/api";
-import type { ChatThread, ModelProvider } from "@/types";
+import { useStudentStore } from "@/lib/store";
+
+const MOBILE_TABS = [
+  { href: "/chat", label: "Chat", icon: MessageSquare },
+  { href: "/tasks", label: "Tasks", icon: CheckSquare },
+  { href: "/notes", label: "Notes", icon: FileText },
+  { href: "/quiz", label: "Quiz", icon: HelpCircle },
+  { href: "/settings", label: "Settings", icon: Settings },
+];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const onboardingCompleted = useStudentStore(
+    (s) => s.profile.onboardingCompleted
+  );
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [threads, setThreads] = useState<ChatThread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState("");
-  const [provider, setProvider] = useState<ModelProvider>("OpenAI");
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
 
   useEffect(() => {
     void Promise.resolve().then(() => {
-      setCollapsed(loadSidebarCollapsed());
-      setThreads(loadThreads());
-      setProvider(loadSettings().provider);
       setIsOffline(!navigator.onLine);
-      const savedThread = window.localStorage.getItem(THREAD_STORAGE_KEY);
-      setActiveThreadId(savedThread || createThreadId());
+      if (!onboardingCompleted) {
+        setOnboardingOpen(true);
+      }
     });
 
     const handleOnline = () => setIsOffline(false);
     const handleOffline = () => setIsOffline(true);
-    const handleThreadsSync = () => setThreads(loadThreads());
-    const handleActiveThreadSync = (e: Event) => {
-      const detail = (e as CustomEvent<{ id?: string }>).detail;
-      if (detail?.id) setActiveThreadId(detail.id);
-    };
-
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
-    window.addEventListener("student-helper:threads-updated", handleThreadsSync);
-    window.addEventListener("student-helper:select-thread", handleActiveThreadSync);
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
-      window.removeEventListener("student-helper:threads-updated", handleThreadsSync);
-      window.removeEventListener("student-helper:select-thread", handleActiveThreadSync);
     };
-  }, []);
+  }, [onboardingCompleted]);
 
   const handleToggleCollapse = useCallback(() => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      saveSidebarCollapsed(next);
-      return next;
-    });
+    setCollapsed((prev) => !prev);
   }, []);
 
   useEffect(() => {
@@ -86,36 +78,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleToggleCollapse]);
 
-  const handleNewChat = () => {
-    const fresh = resetThreadId();
-    setActiveThreadId(fresh);
-    window.dispatchEvent(new CustomEvent("student-helper:new-chat"));
-    setMobileOpen(false);
-    if (pathname !== "/chat") {
-      router.push("/chat");
-    }
-  };
-
-  const handleProviderChange = (nextProvider: ModelProvider) => {
-    setProvider(nextProvider);
-    const current = loadSettings();
-    saveSettings({ ...current, provider: nextProvider });
-  };
-
-  const handleShareChat = async () => {
-    const active = threads.find((t) => t.id === activeThreadId);
-    if (!active || active.messages.length === 0) {
-      await navigator.clipboard.writeText(window.location.href);
-      toast.success("Link copied to clipboard");
-      return;
-    }
-    const markdown = active.messages
-      .map((m) => `**${m.role === "user" ? "You" : "Student Helper"}:**\n${m.content}`)
-      .join("\n\n---\n\n");
-    await navigator.clipboard.writeText(markdown);
-    toast.success("Chat exported to clipboard as Markdown");
-  };
-
   const isChatRoute = pathname === "/chat";
 
   return (
@@ -129,10 +91,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Sidebar
           collapsed={collapsed}
           onToggleCollapse={handleToggleCollapse}
-          threads={threads}
-          activeThreadId={activeThreadId}
-          onThreadsChange={setThreads}
-          onNewChat={handleNewChat}
           onOpenCommandPalette={() => setCmdOpen(true)}
         />
       </aside>
@@ -161,10 +119,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Sidebar
               collapsed={false}
               onToggleCollapse={() => setMobileOpen(false)}
-              threads={threads}
-              activeThreadId={activeThreadId}
-              onThreadsChange={setThreads}
-              onNewChat={handleNewChat}
               onOpenCommandPalette={() => {
                 setMobileOpen(false);
                 setCmdOpen(true);
@@ -183,22 +137,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="flex items-center justify-center gap-2 border-b border-[var(--warning)]/30 bg-[var(--warning)]/10 px-4 py-1.5 text-[12px] font-medium text-[var(--warning)]"
           >
             <WifiOff className="h-3.5 w-3.5" strokeWidth={1.5} />
-            <span>You appear to be offline. Some features may be unavailable.</span>
+            <span>Offline mode. Local data remains available.</span>
           </div>
         )}
 
         <TopBar
-          provider={provider}
-          onProviderChange={handleProviderChange}
           onOpenMobileMenu={() => setMobileOpen(true)}
-          onShareChat={() => void handleShareChat()}
+          onOpenCommandPalette={() => setCmdOpen(true)}
         />
 
         <main
           className={
             isChatRoute
-              ? "min-h-0 flex-1 overflow-hidden"
-              : "thin-scrollbar min-h-0 flex-1 overflow-y-auto"
+              ? "min-h-0 flex-1 overflow-hidden pb-14 lg:pb-0"
+              : "thin-scrollbar min-h-0 flex-1 overflow-y-auto pb-16 lg:pb-0"
           }
         >
           {isChatRoute ? (
@@ -209,15 +161,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
         </main>
+
+        {/* Mobile Bottom Tab Bar */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="fixed bottom-0 left-0 right-0 z-30 flex h-14 items-center justify-around border-t border-[var(--border-hairline)] bg-[var(--bg-app)] lg:hidden"
+        >
+          {MOBILE_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = pathname === tab.href;
+            return (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                className={`flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] font-medium ${
+                  active ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
+                }`}
+              >
+                <Icon className="h-4 w-4" strokeWidth={1.5} />
+                <span>{tab.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
       </div>
 
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        threads={threads}
-        onNewChat={handleNewChat}
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
+      <OnboardingModal
+        open={onboardingOpen}
+        onClose={() => setOnboardingOpen(false)}
       />
-
       <Toaster position="bottom-right" richColors={false} />
     </div>
   );

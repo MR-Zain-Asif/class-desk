@@ -3,31 +3,41 @@
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import {
+  Activity,
   BarChart3,
-  CalendarClock,
+  BookOpen,
+  Brain,
+  Calendar,
   CheckSquare,
+  Clock,
+  Download,
   FileText,
   HelpCircle,
+  Layers,
   MessageSquare,
+  PenTool,
   Plus,
   Search,
   Settings,
 } from "lucide-react";
-import { THREAD_STORAGE_KEY } from "@/lib/api";
-import type { ChatThread } from "@/types";
+import { toast } from "sonner";
+import { useStudentStore } from "@/lib/store";
 
 export function CommandPalette({
   open,
   onClose,
-  threads,
-  onNewChat,
 }: {
   open: boolean;
   onClose: () => void;
-  threads: ChatThread[];
-  onNewChat: () => void;
 }) {
   const router = useRouter();
+  const chats = useStudentStore((s) => s.chats);
+  const notes = useStudentStore((s) => s.notes);
+  const tasks = useStudentStore((s) => s.tasks);
+  const memories = useStudentStore((s) => s.memories);
+  const createChat = useStudentStore((s) => s.createChat);
+  const setActiveChat = useStudentStore((s) => s.setActiveChat);
+  const exportAllJson = useStudentStore((s) => s.exportAllJson);
 
   if (!open) return null;
 
@@ -36,22 +46,9 @@ export function CommandPalette({
     router.push(href);
   };
 
-  const openThread = (id: string) => {
-    try {
-      window.localStorage.setItem(THREAD_STORAGE_KEY, id);
-    } catch {
-      // Ignore storage error
-    }
-    window.dispatchEvent(
-      new CustomEvent("student-helper:select-thread", { detail: { id } })
-    );
-    onClose();
-    router.push("/chat");
-  };
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[#09090B]/25 px-4 pt-[15vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[#09090B]/25 px-4 pt-[12vh]"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -66,14 +63,14 @@ export function CommandPalette({
             <Search className="mr-2 h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             <Command.Input
               autoFocus
-              placeholder="Jump to page, search chats, or run an action..."
+              placeholder="Jump to page, search chats, notes, tasks, memories..."
               className="h-11 w-full bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
           </div>
 
-          <Command.List className="thin-scrollbar max-h-72 overflow-y-auto p-2">
+          <Command.List className="thin-scrollbar max-h-80 overflow-y-auto p-2">
             <Command.Empty className="py-6 text-center text-[13px] text-[var(--text-muted)]">
-              No results found.
+              No matches found.
             </Command.Empty>
 
             <Command.Group
@@ -82,13 +79,31 @@ export function CommandPalette({
             >
               <Command.Item
                 onSelect={() => {
-                  onClose();
-                  onNewChat();
+                  createChat();
+                  go("/chat");
                 }}
                 className="mt-1 flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
               >
                 <Plus className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
                 <span>Start new chat</span>
+              </Command.Item>
+              <Command.Item
+                onSelect={() => {
+                  const json = exportAllJson();
+                  const blob = new Blob([json], { type: "application/json" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = "student-helper-backup.json";
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  toast.success("Backup exported");
+                  onClose();
+                }}
+                className="flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
+              >
+                <Download className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
+                <span>Export JSON backup</span>
               </Command.Item>
             </Command.Group>
 
@@ -98,11 +113,17 @@ export function CommandPalette({
             >
               {[
                 { href: "/chat", label: "Chat", icon: MessageSquare },
-                { href: "/plan", label: "Study Plan", icon: CalendarClock },
-                { href: "/quiz", label: "Quiz & Flashcards", icon: HelpCircle },
-                { href: "/notes", label: "Notes Summarizer", icon: FileText },
-                { href: "/tasks", label: "Tasks & Deadlines", icon: CheckSquare },
+                { href: "/notes", label: "Notes", icon: FileText },
+                { href: "/quiz", label: "Quiz", icon: HelpCircle },
+                { href: "/flashcards", label: "Flashcards", icon: Layers },
+                { href: "/tasks", label: "Tasks", icon: CheckSquare },
+                { href: "/planner", label: "Planner", icon: Calendar },
+                { href: "/focus", label: "Focus Timer", icon: Clock },
+                { href: "/memory", label: "Memory", icon: Brain },
+                { href: "/activity", label: "Activity Timeline", icon: Activity },
                 { href: "/dashboard", label: "Dashboard", icon: BarChart3 },
+                { href: "/homework", label: "Homework Helper", icon: BookOpen },
+                { href: "/writing", label: "Writing Feedback", icon: PenTool },
                 { href: "/settings", label: "Settings", icon: Settings },
               ].map((page) => {
                 const Icon = page.icon;
@@ -110,7 +131,7 @@ export function CommandPalette({
                   <Command.Item
                     key={page.href}
                     onSelect={() => go(page.href)}
-                    className="mt-0.5 flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
                   >
                     <Icon className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
                     <span>{page.label}</span>
@@ -119,19 +140,80 @@ export function CommandPalette({
               })}
             </Command.Group>
 
-            {threads.length > 0 && (
+            {chats.length > 0 && (
               <Command.Group
-                heading="Recent Chats"
+                heading="Chats"
                 className="mt-2 px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]"
               >
-                {threads.slice(0, 6).map((t) => (
+                {chats.slice(0, 6).map((c) => (
+                  <Command.Item
+                    key={c.id}
+                    value={`chat ${c.title}`}
+                    onSelect={() => {
+                      setActiveChat(c.id);
+                      go("/chat");
+                    }}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <span className="truncate">{c.title}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {notes.length > 0 && (
+              <Command.Group
+                heading="Notes"
+                className="mt-2 px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]"
+              >
+                {notes.slice(0, 5).map((n) => (
+                  <Command.Item
+                    key={n.id}
+                    value={`note ${n.title}`}
+                    onSelect={() => go("/notes")}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <span className="truncate">{n.title}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {tasks.length > 0 && (
+              <Command.Group
+                heading="Tasks"
+                className="mt-2 px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]"
+              >
+                {tasks.slice(0, 5).map((t) => (
                   <Command.Item
                     key={t.id}
-                    onSelect={() => openThread(t.id)}
-                    className="mt-0.5 flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
+                    value={`task ${t.title}`}
+                    onSelect={() => go("/tasks")}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
                   >
-                    <MessageSquare className="h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <CheckSquare className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
                     <span className="truncate">{t.title}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {memories.length > 0 && (
+              <Command.Group
+                heading="Memories"
+                className="mt-2 px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]"
+              >
+                {memories.slice(0, 5).map((m) => (
+                  <Command.Item
+                    key={m.id}
+                    value={`memory ${m.text}`}
+                    onSelect={() => go("/memory")}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-selected)]"
+                  >
+                    <Brain className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <span className="truncate">{m.text}</span>
                   </Command.Item>
                 ))}
               </Command.Group>

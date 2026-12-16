@@ -38,7 +38,7 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-[720px] px-4 pb-6 pt-2">
-      <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-app)] p-2.5 shadow-sm focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
+      <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-app)] p-2.5 shadow-sm transition-colors duration-150 hover:border-[#D4D4D8] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
         <label htmlFor="chat-composer" className="sr-only">
           Message Student Helper
         </label>

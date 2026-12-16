@@ -1,71 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Plus } from "lucide-react";
 import { AddCourseModal } from "@/components/AddCourseModal";
-import { SkeletonLines } from "@/components/Skeletons";
-import { fetchSchedule } from "@/lib/api";
-import type { ScheduleItem } from "@/types";
+import { useStudentStore } from "@/lib/store";
 
 export function ScheduleList() {
-  const [courses, setCourses] = useState<ScheduleItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const courses = useStudentStore((s) => s.schedule);
   const [modalOpen, setModalOpen] = useState(false);
-
-  const reload = useCallback(() => {
-    fetchSchedule()
-      .then((data) => {
-        setCourses(data);
-        setError(null);
-      })
-      .catch((err) => {
-        setError(
-          err instanceof Error ? err.message : "Failed to load schedule."
-        );
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    fetchSchedule()
-      .then((data) => {
-        if (active) {
-          setCourses(data);
-          setError(null);
-        }
-      })
-      .catch((err) => {
-        if (active) {
-          setError(
-            err instanceof Error ? err.message : "Failed to load schedule."
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    window.addEventListener("student-helper:schedule-updated", reload);
-    return () => {
-      active = false;
-      window.removeEventListener("student-helper:schedule-updated", reload);
-    };
-  }, [reload]);
-
-  if (loading) return <SkeletonLines count={4} />;
-
-  if (error) {
-    return (
-      <div
-        role="alert"
-        className="rounded-[8px] border border-[var(--error)]/30 bg-[var(--error)]/10 p-3 text-[12px] text-[var(--error)]"
-      >
-        {error}
-      </div>
-    );
-  }
 
   return (
     <div>
@@ -76,7 +18,7 @@ export function ScheduleList() {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-app)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-app)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
         >
           <Plus className="h-3 w-3" strokeWidth={1.5} />
           <span>Add course</span>

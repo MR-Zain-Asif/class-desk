@@ -1,14 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import {
   Bot,
+  Brain,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
+  FilePlus2,
+  Layers,
   Pencil,
   RotateCw,
   ThumbsDown,
@@ -24,13 +30,7 @@ function formatTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function CodeBlock({
-  language,
-  code,
-}: {
-  language: string;
-  code: string;
-}) {
+function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -82,15 +82,20 @@ export function ChatMessage({
   onRegenerate,
   onEditUserMessage,
   onFeedback,
+  onSaveToNotes,
+  onMakeFlashcards,
 }: {
   message: ChatMessageType;
   onRegenerate?: () => void;
   onEditUserMessage?: (id: string, nextContent: string) => void;
   onFeedback?: (id: string, value: "up" | "down") => void;
+  onSaveToNotes?: (content: string) => void;
+  onMakeFlashcards?: (content: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
+  const [memOpen, setMemOpen] = useState(false);
 
   const isUser = message.role === "user";
   const timestamp = formatTime(message.createdAt);
@@ -143,9 +148,7 @@ export function ChatMessage({
           </form>
         ) : (
           <div className="max-w-[82%] rounded-[12px] bg-[#F4F4F5] px-4 py-2.5 text-[14px] text-[#09090B]">
-            <div className="whitespace-pre-wrap break-words">
-              {message.content}
-            </div>
+            <div className="whitespace-pre-wrap break-words">{message.content}</div>
           </div>
         )}
 
@@ -229,8 +232,43 @@ export function ChatMessage({
           )}
         </div>
 
+        {/* Used memory collapsible row */}
+        {!message.isStreaming &&
+          message.usedMemories &&
+          message.usedMemories.length > 0 && (
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => setMemOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sidebar)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Brain className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.5} />
+                <span>Used memory ({message.usedMemories.length})</span>
+                {memOpen ? (
+                  <ChevronDown className="h-3 w-3" strokeWidth={1.5} />
+                ) : (
+                  <ChevronRight className="h-3 w-3" strokeWidth={1.5} />
+                )}
+              </button>
+
+              {memOpen && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {message.usedMemories.map((ref, idx) => (
+                    <Link
+                      key={idx}
+                      href={ref.href}
+                      className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-app)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      {ref.label}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
         {!message.isStreaming && message.content && (
-          <div className="mt-1.5 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
             {timestamp && (
               <span className="mr-1 text-[11px] text-[var(--text-muted)]">
                 {timestamp}
@@ -240,6 +278,7 @@ export function ChatMessage({
               type="button"
               onClick={() => void copyMessage()}
               aria-label="Copy response"
+              title="Copy"
               className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               {copied ? (
@@ -253,6 +292,7 @@ export function ChatMessage({
                 type="button"
                 onClick={onRegenerate}
                 aria-label="Regenerate response"
+                title="Regenerate"
                 className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <RotateCw className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -282,6 +322,28 @@ export function ChatMessage({
             >
               <ThumbsDown className="h-3.5 w-3.5" strokeWidth={1.5} />
             </button>
+            {onSaveToNotes && (
+              <button
+                type="button"
+                onClick={() => onSaveToNotes(message.content)}
+                aria-label="Save to notes"
+                title="Save to notes"
+                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+              </button>
+            )}
+            {onMakeFlashcards && (
+              <button
+                type="button"
+                onClick={() => onMakeFlashcards(message.content)}
+                aria-label="Make flashcards"
+                title="Make flashcards"
+                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Layers className="h-3.5 w-3.5" strokeWidth={1.5} />
+              </button>
+            )}
           </div>
         )}
       </div>

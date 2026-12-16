@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowDown,
@@ -17,13 +18,22 @@ import { Composer } from "@/components/Composer";
 import { ContextPanel } from "@/components/ContextPanel";
 import { SuggestionTile } from "@/components/SuggestionTile";
 import {
-  THREAD_STORAGE_KEY,
-  createThreadId,
-  loadThreads,
+  extractMemoryCandidates,
+  generateNoteFlashcards,
+  getContextForQuery,
   streamChat,
-  upsertThreadMessages,
+  summarizeChatThread,
 } from "@/lib/api";
-import type { ChatMessage as ChatMessageType, ChatThread } from "@/types";
+import { useStudentStore } from "@/lib/store";
+import type { ChatMessage as ChatMessageType, ChatMode } from "@/types";
+
+const MODES: ChatMode[] = [
+  "Tutor",
+  "Homework helper",
+  "Exam prep",
+  "ELI5",
+  "Roman Urdu",
+];
 
 const SUGGESTION_TILES = [
   {
@@ -35,8 +45,8 @@ const SUGGESTION_TILES = [
   {
     icon: Bot,
     title: "Explain a concept",
-    description: "What is an AI agent and how does it work?",
-    prompt: "Explain what an agent is",
+    description: "What is Agentic AI and how does it work?",
+    prompt: "Explain what Agentic AI is",
   },
   {
     icon: CalendarClock,
@@ -69,9 +79,24 @@ interface SpeechRecognitionInstance {
 }
 
 export default function ChatPage() {
-  const [threadId, setThreadId] = useState("");
-  const [messages, setMessages] = useState<ChatMessageType[]>([]);
-  const [recentThreads, setRecentThreads] = useState<ChatThread[]>([]);
+  const router = useRouter();
+  const chats = useStudentStore((s) => s.chats);
+  const activeChatId = useStudentStore((s) => s.activeChatId);
+  const profile = useStudentStore((s) => s.profile);
+  const notes = useStudentStore((s) => s.notes);
+  const settings = useStudentStore((s) => s.settings);
+  const setActiveChat = useStudentStore((s) => s.setActiveChat);
+  const setChatMessages = useStudentStore((s) => s.setChatMessages);
+  const setChatSummary = useStudentStore((s) => s.setChatSummary);
+  const applyClientAction = useStudentStore((s) => s.applyClientAction);
+  const addMemory = useStudentStore((s) => s.addMemory);
+  const createNote = useStudentStore((s) => s.createNote);
+  const addFlashcards = useStudentStore((s) => s.addFlashcards);
+
+  const activeChat = chats.find((c) => c.id === activeChatId) ?? chats[0];
+  const messages = activeChat?.messages ?? [];
+
+  const [mode, setMode] = useState<ChatMode>("Tutor");
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,272 +116,276 @@ export default function ChatPage() {
   const msgSeqRef = useRef(0);
 
   useEffect(() => {
-    void Promise.resolve().then(() => {
-      const threads = loadThreads();
-      setRecentThreads(threads);
-      const saved = window.localStorage.getItem(THREAD_STORAGE_KEY);
-      const id = saved || createThreadId();
-      if (!saved) {
-        window.localStorage.setItem(THREAD_STORAGE_KEY, id);
-      }
-      setThreadId(id);
-      const existing = threads.find((t) => t.id === id);
-      if (existing && existing.messages.length > 0) {
-        setMessages(existing.messages);
-      }
-    });
-
-    const onNewChat = () => {
-      abortRef.current?.abort();
-      const fresh =
-        window.localStorage.getItem(THREAD_STORAGE_KEY) || createThreadId();
-      setThreadId(fresh);
-      setMessages([]);
-      setError(null);
-      setLastPrompt(null);
-      setIsStreaming(false);
-      userScrolledUpRef.current = false;
-      setShowJumpPill(false);
-    };
-
-    const onSelectThread = (e: Event) => {
-      const detail = (e as CustomEvent<{ id?: string }>).detail;
-      if (!detail?.id) return;
-      abortRef.current?.abort();
-      const found = loadThreads().find((t) => t.id === detail.id);
-      setThreadId(detail.id);
-      setMessages(found?.messages ?? []);
-      setError(null);
-      setIsStreaming(false);
-      userScrolledUpRef.current = false;
-      setShowJumpPill(false);
-    };
-
-    window.addEventListener("student-helper:new-chat", onNewChat);
-    window.addEventListener("student-helper:select-thread", onSelectThread);
-    return () => {
-      window.removeEventListener("student-helper:new-chat", onNewChat);
-      window.removeEventListener("student-helper:select-thread", onSelectThread);
-    };
-  }, []);
-
-  useEffect(() => {
     if (!userScrolledUpRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages]);
+  }, [messages.length, isStreaming]);
+
+  // Auto-summarize & extract memories on 10-min idle or >=20 messages
+  useEffect(() => {
+    if (!activeChat || activeChat.messages.length < 4 || activeChat.summary) return;
+    const runBg = async () => {
+      try {
+        const simple = activeChat.messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+        const sum = await summarizeChatThread(simple);
+        setChatSummary(activeChat.id, sum);
+        const candidates = await extractMemoryCandidates(simple);
+        for (const c of candidates.slice(0, 2)) {
+          toast(`Remember this? "${c.text}"`, {
+            action: {
+              label: "Save",
+              onClick: () => addMemory(c.text, c.type, activeChat.id),
+            },
+          });
+        }
+      } catch {
+        // Silent background fail
+      }
+    };
+
+    if (activeChat.messages.length >= 20) {
+      void runBg();
+      return;
+    }
+
+    const timer = window.setTimeout(() => void runBg(), 10 * 60 * 1000);
+    return () => window.clearTimeout(timer);
+  }, [activeChat, addMemory, setChatSummary]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const scrolledUp = distanceFromBottom > 80;
-    userScrolledUpRef.current = scrolledUp;
-    setShowJumpPill(scrolledUp);
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const up = dist > 80;
+    userScrolledUpRef.current = up;
+    setShowJumpPill(up);
   };
 
-  const jumpToLatest = () => {
-    userScrolledUpRef.current = false;
-    setShowJumpPill(false);
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  const handleSlashCommand = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("/")) return trimmed;
+    const [cmd, ...rest] = trimmed.split(" ");
+    const arg = rest.join(" ").trim();
+    switch (cmd.toLowerCase()) {
+      case "/quiz":
+        router.push("/quiz");
+        return null;
+      case "/plan":
+        router.push("/planner");
+        return null;
+      case "/flashcards":
+        router.push("/flashcards");
+        return null;
+      case "/summarize":
+        return arg ? `Summarize this concisely: ${arg}` : "Summarize our discussion so far.";
+      case "/remember":
+        if (arg) {
+          addMemory(arg, "fact", activeChatId);
+          toast.success(`Saved memory: "${arg}"`);
+        }
+        return null;
+      case "/forget":
+        router.push("/memory");
+        return null;
+      default:
+        return trimmed;
+    }
   };
 
-  const persistMessages = useCallback(
-    (tid: string, nextMessages: ChatMessageType[]) => {
-      if (!tid || nextMessages.length === 0) return;
-      const updated = upsertThreadMessages(tid, nextMessages);
-      setRecentThreads(updated);
-      window.dispatchEvent(new CustomEvent("student-helper:threads-updated"));
-    },
-    []
-  );
+  const injectNoteMentions = (text: string): string => {
+    return text.replace(/@note:([^\s]+)/gi, (match, titlePart: string) => {
+      const found = notes.find((n) =>
+        n.title.toLowerCase().includes(titlePart.toLowerCase())
+      );
+      if (!found) return match;
+      return `[Note: ${found.title}]\n${found.contentMd.slice(0, 2000)}`;
+    });
+  };
 
   const sendMessage = useCallback(
     async (overrideText?: string, baseMessages?: ChatMessageType[]) => {
-      const trimmed = (overrideText ?? input).trim();
-      if (!trimmed || isStreaming || !threadId) return;
+      const rawText = (overrideText ?? input).trim();
+      if (!rawText || isStreaming || !activeChatId) return;
 
-      // Open the Days & Time popup automatically if user asks to add a course without day/time
-      const lower = trimmed.toLowerCase();
+      const afterSlash = handleSlashCommand(rawText);
+      if (!overrideText) setInput("");
+      if (!afterSlash) return;
+
+      // Course add popup trigger if day/time omitted
+      const lower = afterSlash.toLowerCase();
       const wantsAddCourse =
         (lower.includes("add") || lower.includes("shamil") || lower.includes("new")) &&
         lower.includes("course");
       const hasDayOrTime =
-        /\b(mon|tue|wed|thu|fri|sat|sun|am|pm|\d{1,2}[:\-]\d{1,2})\b/i.test(trimmed);
-
+        /\b(mon|tue|wed|thu|fri|sat|sun|am|pm|\d{1,2}[:\-]\d{1,2})\b/i.test(
+          afterSlash
+        );
       if (wantsAddCourse && !hasDayOrTime) {
-        const cleaned = trimmed
-          .replace(/\b(add|new|please|karo|kardo|kar\s*do|course|to|schedule|mein|me)\b/gi, "")
+        const cleaned = afterSlash
+          .replace(/\b(add|new|please|karo|kardo|course|to|schedule|mein)\b/gi, "")
           .trim();
         setPendingCourseName(cleaned);
         setCourseModalOpen(true);
-        if (!overrideText) setInput("");
         return;
       }
 
+      const finalPrompt = injectNoteMentions(afterSlash);
       setError(null);
-      setLastPrompt(trimmed);
+      setLastPrompt(rawText);
       userScrolledUpRef.current = false;
       setShowJumpPill(false);
-      if (!overrideText) {
-        setInput("");
-      }
 
       msgSeqRef.current += 1;
       const seq = msgSeqRef.current;
       const nowIso = new Date().toISOString();
 
+      const { studentContext, usedMemories } = getContextForQuery(finalPrompt);
+
       const userMsg: ChatMessageType = {
-        id: `user-${seq}`,
+        id: `u_${seq}_${Date.now()}`,
         role: "user",
-        content: trimmed,
+        content: rawText,
         createdAt: nowIso,
       };
-      const assistantId = `assistant-${seq}`;
+      const assistantId = `a_${seq}_${Date.now()}`;
       const assistantMsg: ChatMessageType = {
         id: assistantId,
         role: "assistant",
         content: "",
         createdAt: nowIso,
         toolSteps: [],
+        usedMemories: usedMemories.length > 0 ? usedMemories : undefined,
         isStreaming: true,
         feedback: null,
       };
 
       const startList = [...(baseMessages ?? messages), userMsg, assistantMsg];
-      setMessages(startList);
+      setChatMessages(activeChatId, startList);
       setIsStreaming(true);
 
       const controller = new AbortController();
       abortRef.current = controller;
+      let latest = startList;
 
-      let latestMessages = startList;
+      const historyPayload = (baseMessages ?? messages)
+        .filter((m) => m.content.trim().length > 0)
+        .map((m) => ({ role: m.role, content: m.content }));
 
       try {
         await streamChat(
-          threadId,
-          trimmed,
+          activeChatId,
+          finalPrompt,
           {
             onToken: (text) => {
-              setMessages((prev) => {
-                latestMessages = prev.map((m) =>
-                  m.id === assistantId
-                    ? {
-                        ...m,
-                        content: m.content + text,
-                        toolSteps: m.toolSteps?.map((s) => ({
-                          ...s,
-                          status: "done" as const,
-                        })),
-                      }
-                    : m
-                );
-                return latestMessages;
-              });
+              latest = latest.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: m.content + text,
+                      toolSteps: m.toolSteps?.map((s) => ({
+                        ...s,
+                        status: "done" as const,
+                      })),
+                    }
+                  : m
+              );
+              setChatMessages(activeChatId, latest);
             },
             onToolCall: (name, args) => {
-              setMessages((prev) => {
-                latestMessages = prev.map((m) => {
-                  if (m.id !== assistantId) return m;
-                  const existing = m.toolSteps ?? [];
-                  if (existing.some((s) => s.name === name && s.status === "running")) {
-                    return m;
-                  }
-                  return {
-                    ...m,
-                    toolSteps: [
-                      ...existing,
-                      {
-                        id: `${name}-${existing.length + 1}`,
-                        name,
-                        status: "running" as const,
-                        input: args,
-                      },
-                    ],
-                  };
+              latest = latest.map((m) => {
+                if (m.id !== assistantId) return m;
+                const existing = m.toolSteps ?? [];
+                if (existing.some((s) => s.name === name && s.status === "running")) {
+                  return m;
+                }
+                return {
+                  ...m,
+                  toolSteps: [
+                    ...existing,
+                    {
+                      id: `${name}-${existing.length + 1}`,
+                      name,
+                      status: "running" as const,
+                      input: args,
+                    },
+                  ],
+                };
+              });
+              setChatMessages(activeChatId, latest);
+            },
+            onClientAction: (action) => {
+              const applied = applyClientAction(action);
+              if (applied) {
+                toast.success(applied.label, {
+                  action: { label: "Undo", onClick: applied.undo },
                 });
-                return latestMessages;
-              });
+              }
             },
-            onError: (msg) => {
-              setError(msg);
-            },
+            onError: (msg) => setError(msg),
             onDone: () => {
-              setMessages((prev) => {
-                latestMessages = prev.map((m) =>
-                  m.id === assistantId
-                    ? {
-                        ...m,
-                        isStreaming: false,
-                        toolSteps: m.toolSteps?.map((s) => ({
-                          ...s,
-                          status: "done" as const,
-                        })),
-                      }
-                    : m
-                );
-                return latestMessages;
-              });
+              latest = latest.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      isStreaming: false,
+                      toolSteps: m.toolSteps?.map((s) => ({
+                        ...s,
+                        status: "done" as const,
+                      })),
+                    }
+                  : m
+              );
+              setChatMessages(activeChatId, latest);
             },
           },
-          controller.signal
+          {
+            signal: controller.signal,
+            history: historyPayload,
+            mode,
+            language: mode === "Roman Urdu" ? "Roman Urdu" : settings.language,
+            studentContext,
+          }
         );
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           setError(
             err instanceof Error
               ? err.message
-              : "Could not connect to the chat server."
+              : "Could not reach the AI service."
           );
         }
       } finally {
-        setMessages((prev) => {
-          latestMessages = prev.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  isStreaming: false,
-                  toolSteps: m.toolSteps?.map((s) => ({
-                    ...s,
-                    status: "done" as const,
-                  })),
-                }
-              : m
-          );
-          return latestMessages;
-        });
+        latest = latest.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                isStreaming: false,
+                toolSteps: m.toolSteps?.map((s) => ({
+                  ...s,
+                  status: "done" as const,
+                })),
+              }
+            : m
+        );
+        setChatMessages(activeChatId, latest);
         setIsStreaming(false);
-        persistMessages(threadId, latestMessages);
       }
     },
-    [input, isStreaming, messages, persistMessages, threadId]
+    [
+      activeChatId,
+      applyClientAction,
+      input,
+      isStreaming,
+      messages,
+      mode,
+      notes,
+      setChatMessages,
+      settings.language,
+    ]
   );
-
-  const handleRegenerate = () => {
-    const lastUser = [...messages].reverse().find((m) => m.role === "user");
-    if (!lastUser) return;
-    const idx = messages.findIndex((m) => m.id === lastUser.id);
-    const trimmedHistory = messages.slice(0, idx);
-    void sendMessage(lastUser.content, trimmedHistory);
-  };
-
-  const handleEditUserMessage = (id: string, nextContent: string) => {
-    const idx = messages.findIndex((m) => m.id === id);
-    if (idx < 0) return;
-    const trimmedHistory = messages.slice(0, idx);
-    void sendMessage(nextContent, trimmedHistory);
-  };
-
-  const handleFeedback = (id: string, value: "up" | "down") => {
-    setMessages((prev) => {
-      const next = prev.map((m) =>
-        m.id === id ? { ...m, feedback: m.feedback === value ? null : value } : m
-      );
-      persistMessages(threadId, next);
-      return next;
-    });
-    toast.success(value === "up" ? "Feedback recorded" : "Thanks for the feedback");
-  };
 
   const toggleVoice = () => {
     if (isListening && recognitionRef.current) {
@@ -364,7 +393,6 @@ export default function ChatPage() {
       setIsListening(false);
       return;
     }
-
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -374,15 +402,12 @@ export default function ChatPage() {
       toast.error("Voice input is not supported in this browser");
       return;
     }
-
     const rec = new SpeechRec();
     rec.lang = "en-US";
     rec.interimResults = false;
     rec.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript ?? "";
-      if (transcript) {
-        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
+      const t = event.results[0]?.[0]?.transcript ?? "";
+      if (t) setInput((prev) => (prev ? `${prev} ${t}` : t));
     };
     rec.onerror = () => setIsListening(false);
     rec.onend = () => setIsListening(false);
@@ -400,8 +425,25 @@ export default function ChatPage() {
 
   return (
     <div className="flex h-full min-h-0">
-      {/* Main borderless conversation column */}
       <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* Mode switcher bar */}
+        <div className="flex items-center justify-center gap-1 border-b border-[var(--border-hairline)] bg-[var(--bg-app)] px-4 py-1.5 overflow-x-auto">
+          {MODES.map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-colors duration-150 ${
+                mode === m
+                  ? "bg-[var(--accent-tint)] text-[var(--accent)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+
         <div
           ref={scrollRef}
           onScroll={handleScroll}
@@ -409,12 +451,15 @@ export default function ChatPage() {
         >
           <div className="mx-auto w-full max-w-[720px] px-4 py-8">
             {messages.length === 0 ? (
-              <div className="flex min-h-[55vh] flex-col items-center justify-center text-center">
-                <h1 className="text-[28px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-                  Good morning, Zain
+              <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
+                <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                  Good day, {profile.name || "Student"}
                 </h1>
                 <p className="mt-2 text-[14px] text-[var(--text-secondary)]">
-                  Ask about class timings, AI concepts, study plans, or practice quizzes.
+                  Try slash commands (<code className="text-[12px]">/quiz</code>,{" "}
+                  <code className="text-[12px]">/plan</code>,{" "}
+                  <code className="text-[12px]">/remember</code>) or{" "}
+                  <code className="text-[12px]">@note:title</code>.
                 </p>
 
                 <div className="mt-8 grid w-full gap-3 sm:grid-cols-2">
@@ -424,40 +469,32 @@ export default function ChatPage() {
                       icon={tile.icon}
                       title={tile.title}
                       description={tile.description}
-                      disabled={isStreaming || !threadId}
+                      disabled={isStreaming}
                       onClick={() => void sendMessage(tile.prompt)}
                     />
                   ))}
                 </div>
 
-                {recentThreads.length > 0 && (
+                {chats.filter((c) => c.id !== activeChatId).length > 0 && (
                   <div className="mt-8 w-full">
                     <div className="mb-2 text-left text-[12px] font-medium text-[var(--text-muted)]">
                       Recent chats
                     </div>
                     <div className="grid gap-2 sm:grid-cols-3">
-                      {recentThreads.slice(0, 3).map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => {
-                            try {
-                              window.localStorage.setItem(THREAD_STORAGE_KEY, t.id);
-                            } catch {
-                              // Ignore
-                            }
-                            window.dispatchEvent(
-                              new CustomEvent("student-helper:select-thread", {
-                                detail: { id: t.id },
-                              })
-                            );
-                          }}
-                          className="flex items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)] px-3 py-2 text-left text-[12px] text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
-                          <span className="truncate">{t.title}</span>
-                        </button>
-                      ))}
+                      {chats
+                        .filter((c) => c.id !== activeChatId)
+                        .slice(0, 3)
+                        .map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setActiveChat(c.id)}
+                            className="flex items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)] px-3 py-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            <span className="truncate">{c.title}</span>
+                          </button>
+                        ))}
                     </div>
                   </div>
                 )}
@@ -470,11 +507,42 @@ export default function ChatPage() {
                     message={msg}
                     onRegenerate={
                       msg.id === lastMessage?.id && msg.role === "assistant"
-                        ? handleRegenerate
+                        ? () => {
+                            const lastU = [...messages]
+                              .reverse()
+                              .find((m) => m.role === "user");
+                            if (!lastU) return;
+                            const idx = messages.findIndex((m) => m.id === lastU.id);
+                            void sendMessage(lastU.content, messages.slice(0, idx));
+                          }
                         : undefined
                     }
-                    onEditUserMessage={handleEditUserMessage}
-                    onFeedback={handleFeedback}
+                    onEditUserMessage={(id, nextContent) => {
+                      const idx = messages.findIndex((m) => m.id === id);
+                      if (idx >= 0) void sendMessage(nextContent, messages.slice(0, idx));
+                    }}
+                    onFeedback={(id, val) => {
+                      setChatMessages(
+                        activeChatId,
+                        messages.map((m) =>
+                          m.id === id
+                            ? { ...m, feedback: m.feedback === val ? null : val }
+                            : m
+                        )
+                      );
+                    }}
+                    onSaveToNotes={(content) => {
+                      createNote("Chat Note", content, ["chat"]);
+                      toast.success("Saved to Notes");
+                    }}
+                    onMakeFlashcards={(content) => {
+                      void generateNoteFlashcards(content)
+                        .then((cards) => {
+                          addFlashcards("From Chat", cards);
+                          toast.success(`Created ${cards.length} flashcards`);
+                        })
+                        .catch(() => toast.error("Could not generate flashcards"));
+                    }}
                   />
                 ))}
 
@@ -485,7 +553,7 @@ export default function ChatPage() {
                         key={chip}
                         type="button"
                         onClick={() => void sendMessage(chip)}
-                        className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-app)] px-3 py-1 text-[12px] font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-app)] px-3 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                       >
                         {chip}
                       </button>
@@ -520,13 +588,16 @@ export default function ChatPage() {
           </div>
         </div>
 
-        {/* Jump to latest pill */}
         {showJumpPill && (
           <div className="pointer-events-none absolute bottom-32 left-0 right-0 flex justify-center">
             <button
               type="button"
-              onClick={jumpToLatest}
-              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-app)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] shadow-sm hover:bg-[var(--bg-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              onClick={() => {
+                userScrolledUpRef.current = false;
+                setShowJumpPill(false);
+                bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-app)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] shadow-sm hover:bg-[var(--bg-hover)]"
             >
               <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span>Jump to latest</span>
@@ -534,7 +605,6 @@ export default function ChatPage() {
           </div>
         )}
 
-        {/* Hidden file input for attach */}
         <input
           ref={fileInputRef}
           type="file"
@@ -545,7 +615,9 @@ export default function ChatPage() {
             if (!file) return;
             void file.text().then((txt) => {
               setInput((prev) =>
-                prev ? `${prev}\n\n[Attached ${file.name}]\n${txt.slice(0, 1200)}` : `[Attached ${file.name}]\n${txt.slice(0, 1200)}`
+                prev
+                  ? `${prev}\n\n[Attached ${file.name}]\n${txt.slice(0, 1200)}`
+                  : `[Attached ${file.name}]\n${txt.slice(0, 1200)}`
               );
               toast.success(`Attached ${file.name}`);
             });
@@ -565,11 +637,9 @@ export default function ChatPage() {
           onToggleVoice={toggleVoice}
           isStreaming={isStreaming}
           isListening={isListening}
-          disabled={!threadId}
         />
       </div>
 
-      {/* Collapsible right context panel */}
       <ContextPanel
         open={contextOpen}
         onToggle={() => setContextOpen((prev) => !prev)}
@@ -581,29 +651,13 @@ export default function ChatPage() {
         initialCourseName={pendingCourseName}
         onClose={() => setCourseModalOpen(false)}
         onAdded={(name, timing) => {
-          msgSeqRef.current += 1;
-          const seq = msgSeqRef.current;
-          const nowIso = new Date().toISOString();
           const confirmMsg: ChatMessageType = {
-            id: `assistant-${seq}`,
+            id: `a_course_${Date.now()}`,
             role: "assistant",
-            createdAt: nowIso,
+            createdAt: new Date().toISOString(),
             content: `Added **${name}** (${timing}) to your schedule and created a prep task in **Tasks**.`,
-            toolSteps: [
-              {
-                id: "add-course-modal",
-                name: "add_course",
-                status: "done",
-                input: { course_name: name, timing },
-                output: `Added ${name} (${timing}) + prep task`,
-              },
-            ],
           };
-          setMessages((prev) => {
-            const next = [...prev, confirmMsg];
-            persistMessages(threadId, next);
-            return next;
-          });
+          setChatMessages(activeChatId, [...messages, confirmMsg]);
         }}
       />
     </div>

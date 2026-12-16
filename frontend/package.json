@@ -11,7 +11,9 @@
   "dependencies": {
     "@types/react-syntax-highlighter": "^15.5.13",
     "cmdk": "^1.1.1",
+    "date-fns": "^4.4.0",
     "lucide-react": "^1.92.0",
+    "minisearch": "^7.2.0",
     "next": "16.5.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -20,7 +22,8 @@
     "recharts": "^3.11.3",
     "remark-gfm": "^4.0.1",
     "sonner": "^2.0.8",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

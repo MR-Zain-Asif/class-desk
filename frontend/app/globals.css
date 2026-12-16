@@ -28,6 +28,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background-color: var(--accent-tint);
+  color: var(--text-primary);
+}
+
 /* Thin custom scrollbars, shown on hover only */
 .thin-scrollbar {
   scrollbar-width: thin;

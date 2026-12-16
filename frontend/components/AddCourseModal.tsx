@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 import { toast } from "sonner";
-import { addScheduleCourse, createTask } from "@/lib/api";
+import { useStudentStore } from "@/lib/store";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
@@ -18,11 +18,13 @@ export function AddCourseModal({
   onClose: () => void;
   onAdded?: (name: string, timing: string) => void;
 }) {
+  const addScheduleCourse = useStudentStore((s) => s.addScheduleCourse);
+  const addTask = useStudentStore((s) => s.addTask);
+
   const [courseName, setCourseName] = useState(initialCourseName);
   const [selectedDays, setSelectedDays] = useState<string[]>(["Sat"]);
   const [timeRange, setTimeRange] = useState("3-6 PM");
   const [createPrepTask, setCreatePrepTask] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
@@ -33,7 +35,7 @@ export function AddCourseModal({
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = courseName.trim();
     const cleanTime = timeRange.trim();
@@ -43,22 +45,13 @@ export function AddCourseModal({
     }
 
     const formattedTiming = `${selectedDays.join(" & ")}, ${cleanTime}`;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await addScheduleCourse(cleanName, formattedTiming);
-      if (createPrepTask) {
-        await createTask(`Prepare for ${cleanName} class`, formattedTiming, "medium");
-      }
-      window.dispatchEvent(new CustomEvent("student-helper:schedule-updated"));
-      toast.success(`Added ${cleanName} (${formattedTiming})`);
-      onAdded?.(cleanName, formattedTiming);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add course.");
-    } finally {
-      setSubmitting(false);
+    addScheduleCourse(cleanName, formattedTiming);
+    if (createPrepTask) {
+      addTask(`Prepare for ${cleanName} class`, null, "medium", "ai");
     }
+    toast.success(`Added ${cleanName} (${formattedTiming})`);
+    onAdded?.(cleanName, formattedTiming);
+    onClose();
   };
 
   return (
@@ -76,7 +69,7 @@ export function AddCourseModal({
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
           <h2
             id="add-course-title"
-            className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]"
+            className="text-[16px] font-semibold text-[var(--text-primary)]"
           >
             Add Course to Schedule
           </h2>
@@ -84,13 +77,13 @@ export function AddCourseModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-[8px] p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="rounded-[8px] p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div>
             <label
               htmlFor="modal-course-name"
@@ -105,7 +98,7 @@ export function AddCourseModal({
               value={courseName}
               onChange={(e) => setCourseName(e.target.value)}
               placeholder="e.g. Agentic AI"
-              className="mt-1.5 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-app)] px-3 py-2 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/20"
+              className="mt-1.5 w-full rounded-[8px] border border-[var(--border-hairline)] px-3 py-2 text-[14px] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
@@ -122,7 +115,7 @@ export function AddCourseModal({
                     type="button"
                     aria-pressed={active}
                     onClick={() => toggleDay(day)}
-                    className={`rounded-[8px] border px-2.5 py-1 text-[12px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    className={`rounded-[8px] border px-2.5 py-1 text-[12px] font-medium ${
                       active
                         ? "border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]"
                         : "border-[var(--border-hairline)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
@@ -148,7 +141,7 @@ export function AddCourseModal({
               value={timeRange}
               onChange={(e) => setTimeRange(e.target.value)}
               placeholder="e.g. 3-6 PM"
-              className="mt-1.5 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-app)] px-3 py-2 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/20"
+              className="mt-1.5 w-full rounded-[8px] border border-[var(--border-hairline)] px-3 py-2 text-[14px] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
@@ -157,7 +150,7 @@ export function AddCourseModal({
               type="checkbox"
               checked={createPrepTask}
               onChange={(e) => setCreatePrepTask(e.target.checked)}
-              className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent)]"
+              className="h-4 w-4 rounded accent-[var(--accent)]"
             />
             <span>Automatically add a prep task to Tasks</span>
           </label>
@@ -175,16 +168,15 @@ export function AddCourseModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-app)] px-3.5 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="rounded-[8px] border border-[var(--border-hairline)] px-3.5 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="rounded-[8px] bg-[var(--accent)] px-4 py-2 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-90 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="rounded-[8px] bg-[var(--accent)] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90"
             >
-              {submitting ? "Saving..." : "Save course"}
+              Save course
             </button>
           </div>
         </form>

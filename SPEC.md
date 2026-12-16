@@ -51,20 +51,18 @@ Student Helper AI ek web app hai jahan student ek AI teacher se baat karta hai. 
 | F16 | Voice input | Browser Web Speech API se bolkar sawal |
 | F17 | Login | Simple email login, har student ka apna data |
 
-## 6. Architecture
+## 6. Architecture (Stateless)
 ```
-Browser (Next.js)
-   |  fetch + SSE stream
+Browser (Next.js + localStorage)
+   |  fetch + student_context + SSE stream (token, tool_call, client_action, done, error)
    v
-FastAPI  /api/*
-   |
+FastAPI  /api/*  (stateless: no DB, no checkpointer, no content logs)
+   |- routers/   (chat, study, notes, coaching)
+   |- services/  (map-reduce notes, memory extract, coaching, OCR)
+   |- core/      (structured.py 3-tier fallback, context.py ~12k cap, sse.py)
+   |- agents/    (LangChain v1 create_agent with ToolRuntime[RuntimeContext])
    v
-LangChain agents
-   |- chat_agent   (tools + checkpointer)
-   |- planner      (response_format=StudyPlan)
-   |- quiz_agent   (response_format=Quiz)
-   v
-LLM provider (OpenAI / Anthropic / Google)
+LLM provider (Groq / OpenAI / Anthropic / Google)
 ```
 
 ## 7. API contract
