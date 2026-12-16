@@ -1,12 +1,17 @@
 """Persistent local JSON storage for schedule, glossary, quiz bank, tasks, and chat history."""
 
 import json
+import os
 import uuid
 from pathlib import Path
 
 from schemas import Task
 
-STORAGE_PATH = Path(__file__).resolve().parent / "storage.json"
+STORAGE_PATH = (
+    Path("/tmp/storage.json")
+    if os.getenv("VERCEL")
+    else Path(__file__).resolve().parent / "storage.json"
+)
 
 DEFAULT_SCHEDULE: dict[str, str] = {
     "LangChain": "Sat, 3-6 PM",

@@ -75,7 +75,10 @@ def test_summarize_endpoint(monkeypatch: Any) -> None:
     assert len(res.json()["summary"]) == 2
 
 
-def test_task_tools_and_endpoints() -> None:
+def test_task_tools_and_endpoints(monkeypatch: Any) -> None:
+    import data as data_mod
+
+    monkeypatch.setattr(data_mod, "save_storage", lambda: None)
     TASKS_STORE.clear()
     added = add_task.invoke({"title": "Finish LangChain lab", "due": "Saturday"})
     assert "Finish LangChain lab" in added
@@ -102,7 +105,10 @@ def test_task_tools_and_endpoints() -> None:
     assert len(res_list.json()["tasks"]) == 2
 
 
-def test_agentic_ai_glossary_and_add_course_automation() -> None:
+def test_agentic_ai_glossary_and_add_course_automation(monkeypatch: Any) -> None:
+    import data as data_mod
+
+    monkeypatch.setattr(data_mod, "save_storage", lambda: None)
     TASKS_STORE.clear()
     # Agentic AI is in default glossary
     defn = define_term.invoke({"term": "Agentic AI"})

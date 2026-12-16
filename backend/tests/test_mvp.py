@@ -15,8 +15,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import main  # noqa: E402
+import data  # noqa: E402
 from schemas import StudyPlan  # noqa: E402
 from tools import course_schedule, define_term, study_hours  # noqa: E402
+
+
+def _isolate_storage(monkeypatch: Any) -> None:
+    monkeypatch.setattr(data, "save_storage", lambda: None)
+    monkeypatch.setitem(data.SCHEDULE, "LangChain", "Sat, 3-6 PM")
 
 
 class ScriptedToolChatModel(BaseChatModel):
@@ -102,7 +108,8 @@ def test_health_and_cors() -> None:
     assert bad_origin.headers.get("access-control-allow-origin") is None
 
 
-def test_schedule_and_glossary_endpoints() -> None:
+def test_schedule_and_glossary_endpoints(monkeypatch: Any) -> None:
+    _isolate_storage(monkeypatch)
     client = TestClient(main.app)
     sched = client.get("/api/schedule")
     assert sched.status_code == 200
@@ -115,7 +122,8 @@ def test_schedule_and_glossary_endpoints() -> None:
     assert any(t["term"] == "RAG" for t in terms)
 
 
-def test_tools_direct_and_error_handling() -> None:
+def test_tools_direct_and_error_handling(monkeypatch: Any) -> None:
+    _isolate_storage(monkeypatch)
     assert "Sat, 3-6 PM" in course_schedule.invoke({"course_name": "LangChain"})
     assert define_term.invoke({"term": "UnknownTermXYZ"}) == "Not in glossary"
     assert "7.5" in study_hours.invoke({"topics": 5, "hours_per_topic": 1.5})
@@ -124,6 +132,7 @@ def test_tools_direct_and_error_handling() -> None:
 
 
 def test_acceptance_criteria_1_to_5(monkeypatch: Any) -> None:
+    _isolate_storage(monkeypatch)
     fake_agent = create_agent(
         model=ScriptedToolChatModel(),
         tools=[course_schedule, define_term, study_hours],
